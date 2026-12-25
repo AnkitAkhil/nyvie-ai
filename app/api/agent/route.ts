@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getActiveProvider } from "@/lib/ai";
 
 export const runtime = "nodejs";
 
@@ -26,36 +27,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request. Keep messages under 6,000 characters." }, { status: 400 });
     }
     const { message, history = [] } = parsed.data;
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({
-        demo: true,
-        reply: `I'm NYVIE. I received your request:\n\n“${message}”\n\nThe v0.2 workspace is running in demo mode. Add OPENAI_API_KEY to the server environment to enable live AI responses. Web browsing, file processing, integrations, and external actions are not connected yet.`
-      });
-    }
 
-    const input = [
-      ...history.map(item => ({ role: item.role, content: item.content })),
-      { role: "user" as const, content: message }
-    ];
-    const upstream = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
-        instructions: SYSTEM_PROMPT,
-        input,
-        max_output_tokens: 1000
-      })
-    });
-    const result = await upstream.json();
-    if (!upstream.ok) {
-      return NextResponse.json({ error: result.error?.message || "AI provider error." }, { status: 502 });
+    const provider = getActiveProvider();
+    try {
+      const result = await provider.complete({
+        system: SYSTEM_PROMPT,
+        history,
+        message,
+        maxOutputTokens: 1000
+      });
+      return NextResponse.json({
+        reply: result.text,
+        demo: provider.name === "demo",
+        provider: result.provider,
+        model: result.model
+      });
+    } catch (error) {
+      // A configured provider failing should surface a real error, not silently
+      // fall back — the user must know live AI is having a problem.
+      if (provider.name !== "demo") {
+        return NextResponse.json(
+          { error: error instanceof Error ? error.message : "AI provider error." },
+          { status: 502 }
+        );
+      }
+      throw error;
     }
-    return NextResponse.json({
-      reply: typeof result.output_text === "string" ? result.output_text : "I couldn't produce a response. Please try again.",
-      demo: false
-    });
   } catch {
     return NextResponse.json({ error: "Unable to process this request. Please try again." }, { status: 500 });
   }

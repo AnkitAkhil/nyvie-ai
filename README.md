@@ -1,35 +1,57 @@
 # NYVIE AI v0.2 — Freemium / Dark UI
 
-A responsive Next.js foundation for a public AI-agent product.
+A responsive Next.js foundation for a public AI-agent product, built to a **zero-cost** requirement: every connected capability runs on free tiers or keyless public APIs, with paid services strictly disabled.
 
-## What's new in v0.2
-- Dark premium visual identity
-- Freemium plan and usage interface (pricing/limits are placeholders)
-- Task history view
-- Approval center with approve/reject preview controls
-- Zod request validation
-- Supabase server client helper
-- PostgreSQL schema with row-level security for profiles, conversations, messages, tasks, approvals, memory, and usage ledger
-- Updated agent API route and safety boundaries
+## What works right now (live)
 
-## Important implementation status
-This is a development starter, not a deployed production service.
-- Chat works in demo mode without credentials; live model responses require a server-side OpenAI API key.
-- Task history, plan selection, usage counter, and approval queue are currently in browser memory only.
-- Approval preview records a decision in the UI; it does not execute external actions.
-- Supabase schema is supplied but not connected to the UI yet.
-- No billing or payment processing is active.
-- Browser automation, live web research, file uploads, native mobile apps, and background workers are not yet implemented.
+- **Chat workspace** — dark UI, streaming-style typing indicator, starter prompts
+- **Supabase authentication** — free email/password sign-up + sign-in, session-aware sidebar
+- **Persistent storage** — conversations, messages, task history, approvals, and a usage ledger saved to Supabase (free tier) when signed in; guest use stays in-browser
+- **Web research (keyless, free)** — the magnifier button in the composer runs real lookups against Wikipedia's public API; no account or key needed
+- **Usage counter** — free-plan allowance enforced in the UI, backed by the usage ledger when signed in
+
+## What's clearly labeled simulated
+
+- **AI responses** fall back to a built-in demo engine when no AI provider key is configured. The topbar and composer chip show "Live AI" vs "Simulated responses" so nothing pretends to be a real model.
+- **Approval center** records decisions (also persisted when signed in) but never executes external actions.
+- **Pro plan / billing** — placeholders only. No billing provider, no payments, no auto-charges. Nothing will ever be purchased without explicit approval.
+
+## Provider-independent AI engine
+
+All AI calls go through a small provider interface (`lib/ai/`):
+
+- `types.ts` — the `AIProvider` contract
+- `openai-provider.ts` — OpenAI adapter (active only when `OPENAI_API_KEY` is set server-side)
+- `demo-provider.ts` — zero-credential fallback
+- `index.ts` — registry; first configured provider wins, demo otherwise
+
+To switch or add a free-tier provider (OpenRouter, Groq, etc.), implement the interface and add one line to the registry — no other code changes. Keys come only from server environment variables, never code, never the frontend, never committed.
+
+## Web research
+
+`lib/research/index.ts` tries, in order:
+
+1. A configured free-tier search provider (`SEARCH_API_KEY` server-side, e.g. Tavily free tier) if present
+2. Wikipedia's keyless public API (default, zero cost)
+
+Results are always real data; the response labels which mode produced them. No search results are ever fabricated.
+
+## Supabase
+
+Schema lives in `supabase/schema.sql` (also applied via migration). Tables: profiles, conversations, messages, agent_tasks, action_approvals, user_memory, usage_ledger — all with row-level security, owner-scoped policies, and least-privilege grants. A trigger creates a profile automatically for each new account. The client only ever holds the public anon key; secrets stay server-side.
 
 ## Run locally
+
 Requirements: Node.js 20.9+ and npm.
 
 ```bash
 npm install
-cp .env.example .env.local
 ```
 
-Set `OPENAI_API_KEY` in `.env.local` to enable live AI responses. To prepare Supabase, create a project, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, then run `supabase/schema.sql` in the Supabase SQL editor.
+Optional server environment variables (all free-tier, none required):
+
+- `OPENAI_API_KEY` / `OPENAI_MODEL` — live AI responses (paid service: requires explicit approval before use)
+- `SEARCH_API_KEY` — broader web search via a free-tier provider
 
 ```bash
 npm run dev
@@ -37,25 +59,18 @@ npm run dev
 
 Open http://localhost:3000.
 
-## Freemium design
-The UI currently shows a free tier and a Pro preview. All quotas and prices are placeholders. Before launch, enforce limits on the server using authenticated user IDs and a transactional usage ledger. Never rely on browser-side counters for billing or quota enforcement.
-
 ## Security requirements before public launch
-- Add Supabase Auth and server-side session validation to every private API route.
-- Use RLS and test cross-account access isolation.
-- Keep provider secrets server-side; never use `NEXT_PUBLIC_` for secret keys.
-- Add rate limits, bot/abuse prevention, input/output limits, and audit logs.
+
+- Add rate limits, bot/abuse prevention, and audit logs on the auth and agent routes.
 - Build approvals as server-side, expiring, single-use records bound to exact tool arguments.
 - Require explicit confirmation before send/publish/purchase/delete/account-change operations.
-- Execute browser tools in isolated short-lived containers with domain restrictions.
-- Add billing provider webhooks and server-side entitlement checks.
-- Complete security review, privacy policy, terms, data deletion/export, and incident response before worldwide public release.
+- Add billing provider webhooks and server-side entitlement checks if a paid plan is ever approved.
+- Complete a security review, privacy policy, terms, and data deletion/export flow before worldwide public release.
 
 ## Next milestones
-1. Connect Supabase Auth and persistent conversations.
-2. Add a server-side task orchestrator and durable worker queue.
-3. Implement typed tools, allowlists, approval tokens, and audit events.
-4. Add web search/browser execution and file processing.
-5. Add user-controlled memory and scheduled jobs.
-6. Add subscription checkout, webhooks, and usage enforcement.
-7. Build Expo Android/iOS clients against the same API.
+
+1. User-selectable AI provider settings UI.
+2. Server-side task orchestrator with typed tools, allowlists, approval tokens, audit events.
+3. Full-file web research with citations inside chat replies.
+4. User-controlled memory and scheduled jobs (schema already in place).
+5. Expo Android/iOS clients against the same API.
