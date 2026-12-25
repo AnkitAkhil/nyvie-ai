@@ -114,8 +114,8 @@ export default function Home() {
     await supabase.from("agent_tasks").update({ status, updated_at: new Date().toISOString() }).eq("id", taskId);
   }
 
-  async function persistUsage(userId: string) {
-    if (!supabase) return;
+  async function persistUsage(userId: string | null | undefined) {
+    if (!supabase || !userId) return;
     await supabase.from("usage_ledger").insert({ feature: "chat", units: 1 });
   }
 
@@ -163,7 +163,7 @@ export default function Home() {
       await updateTaskStatus(dbTaskId, "completed");
       await persistMessage(conversationId, userId || "", "assistant", reply);
       setUsage(n => n + 1);
-      await persistUsage(userId || "");
+      await persistUsage(userId);
       if (data.demo) setNotice("Demo mode: add a free-tier AI provider key in the server environment to enable live AI responses.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Please try again.";
