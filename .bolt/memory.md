@@ -15,23 +15,25 @@
 - Dark UI throughout; new components appended to existing dark theme styles.
 - Views: chat workspace, task history, approvals, plans/usage; sidebar profile button opens sign-in modal.
 - Capability badges indicate live (AI engine, research, accounts) vs simulated (approvals, Pro plan); top badge flips from "Simulated responses" to "Live AI via gemini" when the key is active.
+- Friendly, polite error message in chat when AI providers fail — no raw errors shown to users.
 
 ## Decisions, constraints & rationale
 
 - Stack: Next.js 15, React 19, Supabase (client + SSR helper), Zod.
 - **AI engine**: provider-independent with swappable adapters (OpenAI + Gemini registered; demo fallback when no provider key). Keys only via server environment, never in code/frontend/GitHub.
-- **Gemini adapter (migrated)**: uses Google's Interactions API (`POST /v1beta/interactions`) with model `gemini-3.8-flash` (replaces retired `gemini-2.0-flash`). Stateless mode (`store: false`) — history sent as input steps (last 8 turns), system prompt via `system_instruction`. Key header: `x-goog-api-key`. Direct-fetch implementation, matching the OpenAI adapter pattern; `@google/genai` SDK deliberately not installed (no new dependencies). Server-side only requests.
+- **Gemini adapter (migrated)**: Google Interactions API (`POST /v1beta/interactions`), model `gemini-3.8-flash`. Stateless mode (`store: false`), history as input steps (last 8 turns), system prompt via `system_instruction`, key header `x-goog-api-key`. Direct-fetch, server-side only; `@google/genai` SDK deliberately not installed.
+- **Reliability layer (added)**: retries with exponential backoff (max 2 retries, ~0.8s then ~1.6s) for temporary errors only (429 rate limit + 5xx incl. 503). Other 4xx (invalid key, malformed request) fail immediately — never retried or fallen back. Fallback model: `gemini-3.5-flash-lite` (verified free-tier, ~500 req/day) used only when primary is unavailable after retries. Same key, same server-side path. Users informed fallback may give slightly simpler answers; free-tier daily quotas still apply.
 - **Research**: keyless Wikipedia lookups live; auto-upgrades if a free-tier search key is added; citations never fabricated.
-- **Auth & persistence**: Supabase migration (7 tables, owner-only RLS, profile-creation trigger with revoked public execute). Signed-in users get persisted conversations/history/approvals/usage; guests unsaved.
+- **Auth & persistence**: Supabase migration (7 tables, owner-only RLS, profile-creation trigger with revoked public execute). Signed-in users get persisted conversations/history/approvals/usage; guests unsaved — both preserved through all changes.
 - Status endpoint reports live vs simulated truthfully without leaking key values.
-- User constraints: don't remove files or replace the project; don't rebuild the app — make only targeted changes for Gemini compatibility.
+- User constraints: don't remove files or replace the project; don't rebuild the app — targeted changes only.
 - **Environment config lesson**: Bolt *secrets* only reach database server functions, not the Next.js server process — API keys must be a project **environment variable** (`.env`/`.env.local`), not a secret. App reads exactly `GEMINI_API_KEY`.
-- `.gitignore` created from scratch covering dependencies, build output, all `.env*`. `.env.local` exists in project root; user pastes the key themselves — never request, insert, or display key values.
+- `.gitignore` covers dependencies, build output, all `.env*`. `.env.local` in project root; user pastes the key themselves — never request, insert, or display key values.
 - Gemini activation: report exact variable name + explicit user approval before activation; never print key values.
 
 ## Open questions & assumptions
 
-- Gemini migration to Interactions API + `gemini-3.8-flash` passes build, but no live reply verified yet — user must send a test message; if Google returns another error, adjust adapter.
-- Optional `GEMINI_MODEL` override — user hasn't chosen a different model (default now `gemini-3.8-flash`).
+- Gemini retry/fallback logic passes build, but live behavior unverified — user must send test messages to exercise the retry path; adjust if Google returns other errors.
+- Optional `GEMINI_MODEL` override — user hasn't chosen a different model (default `gemini-3.8-flash`).
 - Optional free-tier search key for broader research coverage — not requested yet.
 - Approvals/Pro plan remain simulated; making them functional is undecided.
