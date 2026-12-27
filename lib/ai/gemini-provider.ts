@@ -1,5 +1,9 @@
 import type { AIProvider, CompletionRequest, CompletionResult } from "./types";
 
+type InteractionStep =
+  | { type: "user_input"; content: { type: "text"; text: string }[] }
+  | { type: "model_output"; content: { type: "text"; text: string }[] };
+
 export class GeminiProvider implements AIProvider {
   readonly name = "gemini";
   readonly model: string;
@@ -7,7 +11,7 @@ export class GeminiProvider implements AIProvider {
 
   constructor(apiKey: string, model?: string) {
     this.apiKey = apiKey;
-    this.model = model || "gemini-2.0-flash";
+    this.model = model || "gemini-3.8-flash";
   }
 
   isConfigured(): boolean {
@@ -15,37 +19,49 @@ export class GeminiProvider implements AIProvider {
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
-    const upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "x-goog-api-key": this.apiKey,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: request.system }] },
-          contents: [
-            ...request.history.map(item => ({
-              role: item.role === "assistant" ? "model" : "user",
-              parts: [{ text: item.content }]
-            })),
-            { role: "user", parts: [{ text: request.message }] }
-          ],
-          generationConfig: {
-            maxOutputTokens: request.maxOutputTokens ?? 1000
-          }
-        })
-      }
-    );
+    const input: InteractionStep[] = [
+      ...request.history.map<InteractionStep>(item =>
+        item.role === "assistant"
+          ? { type: "model_output", content: [{ type: "text", text: item.content }] }
+          : { type: "user_input", content: [{ type: "text", text: item.content }] }
+      ),
+      { type: "user_input", content: [{ type: "text", text: request.message }] }
+    ];
+
+    const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": this.apiKey,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: this.model,
+        store: false,
+        system_instruction: request.system,
+        input,
+        generation_config: {
+          max_output_tokens: request.maxOutputTokens ?? 1000
+        }
+      })
+    });
     const result = await upstream.json();
     if (!upstream.ok) {
       throw new Error(result?.error?.message || "AI provider error.");
     }
-    const parts = result?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts)
-      ? parts.map((p: { text?: unknown }) => (typeof p.text === "string" ? p.text : "")).join("")
-      : "";
+    const steps: unknown[] = Array.isArray(result?.steps) ? result.steps : [];
+    let text = "";
+    for (const step of steps) {
+      if (step && typeof step === "object" && (step as { type?: string }).type === "model_output") {
+        const content = (step as { content?: unknown }).content;
+        if (Array.isArray(content)) {
+          for (const block of content) {
+            if (block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string") {
+              text += (block as { text: string }).text;
+            }
+          }
+        }
+      }
+    }
     return { text: text || "I couldn't produce a response. Please try again.", provider: this.name, model: this.model };
   }
 }
