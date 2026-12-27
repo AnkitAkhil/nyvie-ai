@@ -123,6 +123,17 @@ export default function Home() {
   const aiStatus = status.ai?.mode === "live" ? "Live AI" : "Simulated responses";
   const aiLabel = status.ai?.label || "checking AI engine…";
 
+  // The preview proxy can return an HTML error page on timeouts; never assume JSON.
+  async function fetchJson(url: string, init?: RequestInit): Promise<{ response: Response; data: (Record<string, unknown> & { error?: string }) | null }> {
+    const response = await fetch(url, init);
+    const text = await response.text();
+    try {
+      return { response, data: text ? JSON.parse(text) : null };
+    } catch {
+      return { response, data: null };
+    }
+  }
+
   async function sendMessage(value = prompt) {
     const clean = value.trim();
     if (!clean || busy) return;
@@ -150,13 +161,14 @@ export default function Home() {
     await persistMessage(conversationId, userId || "", "user", clean);
 
     try {
-      const response = await fetch("/api/agent", {
+      const { response, data } = await fetchJson("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: clean, history: messages.slice(-8) })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Something went wrong.");
+      if (!response.ok || !data || typeof data.reply !== "string") {
+        throw new Error(data?.error || "NYVIE's AI engine is busy right now. Please try again in a few moments.");
+      }
       const reply: string = data.reply;
       setMessages(prev => [...prev, { role: "assistant", content: reply }]);
       setTasks(current => current.map(t => t.id === localTask.id ? { ...t, status: "completed" } : t));
@@ -186,14 +198,13 @@ export default function Home() {
     setResearchBusy(true);
     setResearch(null);
     try {
-      const response = await fetch("/api/research", {
+      const { response, data } = await fetchJson("/api/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: q })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Research failed.");
-      setResearch(data);
+      if (!response.ok || !data) throw new Error(data?.error || "Research failed.");
+      setResearch(data as unknown as NonNullable<ResearchState>);
     } catch (error) {
       setResearch({ query: q, mode: "unavailable", sources: [], note: error instanceof Error ? error.message : "Research failed." });
     } finally {
@@ -222,13 +233,12 @@ export default function Home() {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const response = await fetch("/api/auth", {
+      const { response, data } = await fetchJson("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password, action: authMode })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Authentication failed.");
+      if (!response.ok || !data) throw new Error(data?.error || "Authentication failed.");
       setAuthOpen(false);
       setEmail("");
       setPassword("");
